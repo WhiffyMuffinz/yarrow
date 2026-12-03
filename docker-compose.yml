@@ -24,7 +24,7 @@ services:
     restart: unless-stopped
 
   valkey:
-    image: valkey/valkey:9.2-alpine@sha256:cdcb7b1c7b6f1c9cb9442c71ac6275e78184657448407b2c1fdde7ee8024f4fb
+    image: valkey/valkey:9.2-alpine@sha256:3ad5a213cb1bc2fd4a113c89b6248a88655a6bf1dda69519d04e03cd3e3d2742
     container_name: yarrow_valkey
     # Append-only log, synced every second, so logouts (revoked tokens,
     # US-19) survive a crash. The default snapshots alone could lose minutes
@@ -42,7 +42,7 @@ services:
     restart: unless-stopped
 
   rustfs:
-    image: rustfs/rustfs:1.0.6@sha256:ee717072290bec9b11abfc0365f8310b00df1cd9b3639943edae47bdef05044a
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
     container_name: yarrow_rustfs
     environment:
       RUSTFS_VOLUMES: /data/rustfs0
@@ -69,7 +69,7 @@ services:
     restart: "no"
 
   rustfs-volumes:
-    image: alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
+    image: alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
     container_name: yarrow_rustfs_volumes
     command: sh -c "chown -R 10001:10001 /data /logs"
     volumes:
@@ -78,7 +78,7 @@ services:
     restart: "no"
 
   create-bucket:
-    image: rustfs/rc:v0.1.37@sha256:7e93fd410a8fe51514f89373e093392c92095b98dc6140335fcfe956810c4c80
+    image: rustfs/rc:v0.1.38@sha256:3c080aff53f0d3b06554fd08711d05c80be40bd7e56001874d7df5e18d5ec88a
     container_name: yarrow_s3_setup
     depends_on:
       rustfs:
