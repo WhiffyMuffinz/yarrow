@@ -7,6 +7,7 @@ import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
 import { ExtractedContentList } from '@/components/viewer/ExtractedContentList';
+import { NotesPanel } from '@/components/viewer/NotesPanel';
 import { OriginalPane } from '@/components/viewer/OriginalPane';
 import { ProcessingProgressBar } from '@/components/viewer/ProcessingProgressBar';
 import {
@@ -24,7 +25,7 @@ import {
   useViewer,
   type ViewMode,
 } from '@/components/viewer/ViewerContext';
-import { isWorkingOn } from '@/lib/documents';
+import { isWorkingOn, recordDocumentView } from '@/lib/documents';
 import { toApiError } from '@/lib/errors';
 import { useDocumentProgress } from '@/lib/useDocumentProgress';
 import { getDocumentTree, type DocumentTree } from '@/lib/viewer';
@@ -51,6 +52,10 @@ function DocumentViewer({ documentId }: { documentId: string }) {
   const requestedPage = Number(searchParams.get('page'));
   const [load, setLoad] = useState<Load>({ state: 'loading' });
   const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    recordDocumentView(documentId).catch(() => {});
+  }, [documentId]);
 
   useEffect(() => {
     let current = true;
@@ -199,7 +204,12 @@ function DocumentViewerLayout({ refresh }: { refresh: () => void }) {
               }
             />
           }
-          extracted={<ExtractedContentList />}
+          extracted={
+            <>
+              <ExtractedContentList />
+              <NotesPanel />
+            </>
+          }
         />
       </div>
     </div>
