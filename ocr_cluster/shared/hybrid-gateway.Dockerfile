@@ -1,7 +1,7 @@
 # Lightweight orchestrator: crops PP-StructureV3's detected blocks and sends
 # each to a VLM for recognition. It's pure
 # HTTP glue, so it stays cheap and CPU-only regardless of cluster size.
-FROM python:3.11-slim@sha256:07d4824036af339fa1b6ef769cc99d9c10a141769538b52b3b597c84f7a7b535
+FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 
 WORKDIR /app
 
