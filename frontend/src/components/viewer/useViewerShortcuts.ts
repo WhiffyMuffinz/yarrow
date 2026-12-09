@@ -11,6 +11,7 @@ import {
   isTypingTarget,
   shortcutFor,
 } from '@/lib/viewerShortcuts';
+import { scrollElementInViewerPane } from '@/lib/viewerScroll';
 import { useViewer } from './ViewerContext';
 
 type Direction = 1 | -1;
@@ -67,7 +68,7 @@ function scrollRegionIntoView(regionId: string) {
       `[data-region-id="${CSS.escape(regionId)}"]`
     )
   )) {
-    if (element.offsetParent) element.scrollIntoView({ block: 'center' });
+    if (element.offsetParent) scrollElementInViewerPane(element, 'center');
   }
 }
 
@@ -81,6 +82,8 @@ export function useViewerShortcuts(): string {
     setActiveRegionId,
     showBoundingBoxes,
     setShowBoundingBoxes,
+    showArtifacts,
+    setShowArtifacts,
     thumbnailsOpen,
     toggleThumbnails,
     shortcutsHelpOpen,
@@ -151,6 +154,14 @@ export function useViewerShortcuts(): string {
         setShowBoundingBoxes(!showBoundingBoxes);
         setAnnouncement(
           showBoundingBoxes ? 'Bounding boxes hidden' : 'Bounding boxes shown'
+        );
+        break;
+      case 'toggleArtifacts':
+        setShowArtifacts(!showArtifacts);
+        setAnnouncement(
+          showArtifacts
+            ? 'Headers, footers, and page numbers hidden'
+            : 'Headers, footers, and page numbers shown'
         );
         break;
       case 'toggleThumbnails':

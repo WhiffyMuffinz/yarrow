@@ -78,6 +78,7 @@ type ViewerState = {
   highlightRegionId: string | null;
   highlightQuery: string;
   highlightCellId: string | null;
+  setHighlightCellId: (cellId: string | null) => void;
   setHighlight: (
     regionId: string | null,
     query: string,
@@ -114,6 +115,10 @@ type ViewerState = {
 
   showBoundingBoxes: boolean;
   setShowBoundingBoxes: (show: boolean) => void;
+
+  // Repeated headers/footers/page numbers; off by default (US-88)
+  showArtifacts: boolean;
+  setShowArtifacts: (show: boolean) => void;
 
   zoom: number;
   setZoom: (zoom: number | ((prev: number) => number)) => void;
@@ -190,6 +195,7 @@ export function ViewerProvider({
   );
   const [activeRegionId, setActiveRegionId] = useState<string | null>(null);
   const [showBoundingBoxes, setShowBoundingBoxes] = useState(true);
+  const [showArtifacts, setShowArtifacts] = useState(false);
   const [zoom, setZoom] = useState(initialZoom);
 
   const zoomIn = useCallback(() => {
@@ -426,11 +432,14 @@ export function ViewerProvider({
       highlightRegionId,
       highlightQuery,
       highlightCellId,
+      setHighlightCellId,
       setHighlight,
       activeRegionId,
       setActiveRegionId,
       showBoundingBoxes,
       setShowBoundingBoxes,
+      showArtifacts,
+      setShowArtifacts,
       zoom,
       setZoom,
       zoomIn,
@@ -470,9 +479,11 @@ export function ViewerProvider({
       highlightRegionId,
       highlightQuery,
       highlightCellId,
+      setHighlightCellId,
       setHighlight,
       activeRegionId,
       showBoundingBoxes,
+      showArtifacts,
       zoom,
       zoomIn,
       zoomOut,

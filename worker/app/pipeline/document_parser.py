@@ -34,6 +34,7 @@ from app.pipeline.file_loaders.png_loader import PNGLoader
 from app.pipeline.orientation import OrientationCorrector
 from app.pipeline.quality_checker import QualityChecker
 from app.pipeline.reading_order import order_blocks
+from app.pipeline.table_cell_boxes import resolve_table_geometry, sanitize_box
 from app.pipeline.text_layer import Word, fill_pruned
 
 logger = logging.getLogger(__name__)
@@ -97,6 +98,15 @@ REGION_TYPE_MAP = {
     "header": "header",
 }
 
+# OCR often emits empty footer/number boxes; those stay paragraphs. When they
+# carry text, store the specific type so US-88 can mark repeated ones.
+ARTIFACT_TYPE_ON_TEXT = {
+    "footer": "footer",
+    "number": "page_number",
+    "page_number": "page_number",
+}
+PRESERVE_TYPE_ON_TEXT = frozenset({"header", *ARTIFACT_TYPE_ON_TEXT})
+
 
 def iou(a: Box, b: Box) -> float:
     """Compute the Intersection over Union (IoU) of two bounding boxes.
@@ -113,15 +123,6 @@ def iou(a: Box, b: Box) -> float:
     inter = inter_w * inter_h
     union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
     return inter / union if union > 0 else 0.0
-
-
-def _uniform_edges(lo: float, hi: float, count: int) -> list[float]:
-    """Generates the boundary coordinates for an evenly divided interval."""
-    if count <= 0:
-        return [lo, hi]
-
-    step = (hi - lo) / count
-    return [lo + index * step for index in range(count + 1)]
 
 
 def _positive_int(value: str | None) -> int:
@@ -232,6 +233,9 @@ class DocumentParser:
         # Words extracted from a PDF's own text layer, in raster pixel
         # coordinates. Empty means the gateway recognizes the text itself.
         self.text_layer_words: list[Word] = []
+        # Detected document language (ISO 639-1). Sent to the gateway so it
+        # can pick the OCR route for that language.
+        self.language: str | None = None
 
         # PNG crops of the figure regions built by to_model_objects, by the
         # storage key their RegionImage points at. The caller uploads them.
@@ -342,11 +346,17 @@ class DocumentParser:
             self.manual_rotations[index] = degrees
 
     def process_page(
-        self, page_data: str, page_index: int, structure_only: bool = False
+        self,
+        page_data: str,
+        page_index: int,
+        structure_only: bool = False,
+        language: str | None = None,
     ) -> JsonDict:
         headers = {"Content-Type": "application/json"}
         if structure_only:
             headers["X-Yarrow-Structure-Only"] = "true"
+        if language:
+            headers["X-Yarrow-Language"] = language
         if settings.MODAL_KEY and settings.MODAL_SECRET:
             headers["Modal-Key"] = settings.MODAL_KEY
             headers["Modal-Secret"] = settings.MODAL_SECRET
@@ -382,16 +392,22 @@ class DocumentParser:
             logger.exception(f"Could not record page {page_number} as {event}")
 
     def _process_page_isolated(
-        self, page_index: int, page_data: str, structure_only: bool = False
+        self,
+        page_index: int,
+        page_data: str,
+        structure_only: bool = False,
+        language: str | None = None,
     ) -> JsonDict:
         page_number = page_index + 1
         self._emit_page_event(page_number, "started")
 
         try:
+            kwargs = {}
             if structure_only:
-                result = self.process_page(page_data, page_index, structure_only=True)
-            else:
-                result = self.process_page(page_data, page_index)
+                kwargs["structure_only"] = True
+            if language:
+                kwargs["language"] = language
+            result = self.process_page(page_data, page_index, **kwargs)
         except Exception as error:
             error_message = f"{type(error).__name__}: {error}"
             logger.error(f"Page {page_number} processing failed: ({error_message})")
@@ -491,40 +507,23 @@ class DocumentParser:
         table_box: Box | None,
         row_count: int,
         col_count: int,
+        *,
+        table_ocr_boxes: list[Box] = (),
+        page_ocr_boxes: list[Box] = (),
+        page_size: tuple[float | None, float | None] | None = None,
     ) -> Iterator[CellBBoxPair]:
-        """Pair every cell with its bounding box."""
-
-        # Prefer explicit cell boxes when there is one for every cell.
-        if len(cell_boxes) == len(cells) and all(box is not None for box in cell_boxes):
-            yield from zip(cells, cell_boxes)
-            return
-
-        # Cannot derive geometry without a table bbox.
-        if table_box is None:
-            for cell in cells:
-                yield cell, None
-            return
-
-        x_edges = _uniform_edges(
-            table_box[0],
-            table_box[2],
-            col_count,
+        """Pair every cell with its resolved bounding box."""
+        _, pairs = resolve_table_geometry(
+            cells=cells,
+            cell_boxes=cell_boxes,
+            table_box=table_box,
+            row_count=row_count,
+            col_count=col_count,
+            table_ocr_boxes=table_ocr_boxes,
+            page_ocr_boxes=page_ocr_boxes,
+            page_size=page_size,
         )
-        y_edges = _uniform_edges(
-            table_box[1],
-            table_box[3],
-            row_count,
-        )
-
-        for cell in cells:
-            box: Box = (
-                x_edges[cell["col_idx"]],
-                y_edges[cell["row_idx"]],
-                x_edges[cell["col_idx"] + cell["col_span"]],
-                y_edges[cell["row_idx"] + cell["row_span"]],
-            )
-
-            yield cell, box
+        yield from pairs
 
     def _build_table(
         self,
@@ -566,41 +565,45 @@ class DocumentParser:
             )
             region_tables.append(region_table)
 
-            cells_have_boxes = len(part["cell_boxes"]) == len(part["cells"]) and all(
-                box is not None for box in part["cell_boxes"]
-            )
-
             # The words the table's OCR read, as (recognition score, box) pairs
             table_ocr = part.get("table_ocr") or {}
+            table_ocr_boxes = [
+                clean
+                for raw in (table_ocr.get("rec_boxes") or [])
+                if (clean := sanitize_box(raw)) is not None
+            ]
             ocr_words = [
-                (float(score), box)
-                for score, box in zip(
+                (float(score), clean)
+                for score, raw_box in zip(
                     table_ocr.get("rec_scores") or [], table_ocr.get("rec_boxes") or []
                 )
-                if score is not None
-                and isinstance(box, (list, tuple))
-                and len(box) == 4
+                if score is not None and (clean := sanitize_box(raw_box)) is not None
             ]
 
-            # Constructs the table cells of the corresponding region table
-            for cell, bbox in self._get_cell_bbox_pair(
+            derived_table_box, cell_pairs = resolve_table_geometry(
                 cells=part["cells"],
                 cell_boxes=part["cell_boxes"],
                 table_box=part.get("bbox"),
                 row_count=part["row_count"],
                 col_count=part["col_count"],
-            ):
+                table_ocr_boxes=table_ocr_boxes,
+                page_ocr_boxes=part.get("page_ocr_boxes") or (),
+                page_size=part.get("page_size"),
+            )
+
+            region = part["region"]
+            if part.get("bbox") is None and derived_table_box is not None:
+                region.x0, region.y0, region.x1, region.y1 = derived_table_box
+
+            # Constructs the table cells of the corresponding region table
+            for cell, bbox in cell_pairs:
                 # Mean recognition score of the words whose centre lies in the cell
-                cell_scores = (
-                    [
-                        score
-                        for score, box in ocr_words
-                        if bbox[0] <= (box[0] + box[2]) / 2 <= bbox[2]
-                        and bbox[1] <= (box[1] + box[3]) / 2 <= bbox[3]
-                    ]
-                    if cells_have_boxes and bbox
-                    else []
-                )
+                cell_scores = [
+                    score
+                    for score, box in ocr_words
+                    if bbox[0] <= (box[0] + box[2]) / 2 <= bbox[2]
+                    and bbox[1] <= (box[1] + box[3]) / 2 <= bbox[3]
+                ]
 
                 table_cell = TableCell(
                     id=uuid.uuid4(),
@@ -610,10 +613,10 @@ class DocumentParser:
                     row_span=cell["row_span"],
                     col_span=cell["col_span"],
                     text_content=cell["text"],
-                    x0=bbox[0] if bbox else 0,
-                    y0=bbox[1] if bbox else 0,
-                    x1=bbox[2] if bbox else 0,
-                    y1=bbox[3] if bbox else 0,
+                    x0=bbox[0],
+                    y0=bbox[1],
+                    x1=bbox[2],
+                    y1=bbox[3],
                     is_header=cell["is_header"],
                     confidence=sum(cell_scores) / len(cell_scores)
                     if cell_scores
@@ -776,19 +779,31 @@ class DocumentParser:
 
             if label in TABLE_LABELS:
                 parser = _TableHtmlParser()
-                parser.feed(content)
+                parser.feed(content or "")
                 parser.close()
 
                 cell_boxes: list[Box | None] = [
-                    (
-                        float(box[0]),
-                        float(box[1]),
-                        float(box[2]),
-                        float(box[3]),
-                    )
+                    clean
                     for box in (table_result or {}).get("cell_box_list", [])
-                    if isinstance(box, (list, tuple)) and len(box) == 4
+                    if (clean := sanitize_box(box)) is not None
                 ]
+                overall_ocr = page_data.get("overall_ocr_res") or {}
+                page_ocr_boxes: list[Box] = [
+                    clean
+                    for box in (overall_ocr.get("rec_boxes") or [])
+                    if (clean := sanitize_box(box)) is not None
+                ]
+                if not page_ocr_boxes and self.text_layer_words:
+                    page_ocr_boxes = [
+                        clean
+                        for word in self.text_layer_words
+                        if (
+                            clean := sanitize_box(
+                                (word.x0, word.y0, word.x1, word.y1)
+                            )
+                        )
+                        is not None
+                    ]
 
                 region_tables_data.append(
                     {
@@ -803,6 +818,8 @@ class DocumentParser:
                         "cell_boxes": cell_boxes,
                         # The OCR's reading of the table's text, to score each cell by
                         "table_ocr": (table_result or {}).get("table_ocr_pred") or {},
+                        "page_ocr_boxes": page_ocr_boxes,
+                        "page_size": (page_data.get("width"), page_data.get("height")),
                         "row_count": max(
                             (
                                 cell["row_idx"] + cell["row_span"]
@@ -848,7 +865,11 @@ class DocumentParser:
                     )
 
             elif label not in IMAGE_LABELS and content:
-                regions[-1].region_type = "paragraph"
+                label_key = str(label).lower() if label else ""
+                if label_key in ARTIFACT_TYPE_ON_TEXT:
+                    regions[-1].region_type = ARTIFACT_TYPE_ON_TEXT[label_key]
+                elif label_key not in PRESERVE_TYPE_ON_TEXT:
+                    regions[-1].region_type = "paragraph"
                 regions.append(
                     RegionText(
                         id=uuid.uuid4(),
@@ -1081,7 +1102,10 @@ class DocumentParser:
         # page_models on success, page_errors on failure. With embedded
         # words the gateway skips recognition and returns layout only.
         result = self._process_page_isolated(
-            page_index, page_data, structure_only=structure_only
+            page_index,
+            page_data,
+            structure_only=structure_only,
+            language=self.language,
         )
         if structure_only and result:
             self._merge_text_layer_words(result)
