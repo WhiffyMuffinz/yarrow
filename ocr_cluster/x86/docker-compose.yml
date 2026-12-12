@@ -20,7 +20,7 @@ name: yarrow
 
 services:
   vlm-server:
-    image: lmsysorg/sglang:v0.5.23-cu130-runtime@sha256:3ce6da3e5ea0fee2dac6a23b528cb294fedd31ca74a55a4511f709c5e01e8652
+    image: lmsysorg/sglang:v1.0.0-cu130-runtime@sha256:3770a68e212566200004d4f526fc1d518762a59f281e83817b8e1220a61ebec0
     command:
       - python3
       - -m
@@ -57,7 +57,7 @@ services:
   # server; the gateway stamps a distinct model identity so documents record
   # which route served them.
   vlm-server-zh:
-    image: lmsysorg/sglang:v0.5.23-cu130-runtime@sha256:3ce6da3e5ea0fee2dac6a23b528cb294fedd31ca74a55a4511f709c5e01e8652
+    image: lmsysorg/sglang:v1.0.0-cu130-runtime@sha256:3770a68e212566200004d4f526fc1d518762a59f281e83817b8e1220a61ebec0
     command:
       - python3
       - -m
